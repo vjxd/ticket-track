@@ -105,6 +105,19 @@ export function loadConfig() {
   const expiryUtc = process.env.EXPIRY_UTC ||
     new Date(Date.parse(`${targetDate}T00:00:00Z`) + 86400000 - tzOffsetMinutes * 60000).toISOString();
 
+  // Telegram: both or neither. A token with no chat id (or the reverse) is a typo, not a choice.
+  const telegramBotToken = env("TELEGRAM_BOT_TOKEN").trim();
+  const telegramChatId = env("TELEGRAM_CHAT_ID").trim();
+  if (Boolean(telegramBotToken) !== Boolean(telegramChatId)) {
+    throw new Error("Set both TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID, or neither");
+  }
+  if (telegramBotToken && !/^\d+:[\w-]+$/.test(telegramBotToken)) {
+    throw new Error("TELEGRAM_BOT_TOKEN looks wrong: it should look like 123456789:AAH... (from @BotFather)");
+  }
+  if (telegramChatId && !/^-?\d+$|^@\w+$/.test(telegramChatId)) {
+    throw new Error("TELEGRAM_CHAT_ID must be your numeric Telegram user id (or a group/channel id)");
+  }
+
   const built = { district: districtConfig(), bookmyshow: bookmyshowConfig() };
   if (built.district && !built.district.movieCode) {
     console.warn("warning: DISTRICT_MOVIE_CODE is empty, so only District's default language is watched. " +
@@ -144,8 +157,10 @@ export function loadConfig() {
     bookingUrl: providers[0].bookingUrl || "",
 
     ntfyUrl: env("NTFY_URL", "https://ntfy.sh").replace(/\/+$/, ""),
-    ntfyTopic: required("NTFY_TOPIC"),
+    ntfyTopic: telegramBotToken ? env("NTFY_TOPIC") : required("NTFY_TOPIC"), // optional once Telegram is set
     ntfyToken: env("NTFY_TOKEN"),
+    telegramBotToken,
+    telegramChatId,
 
     intervalMs: num("CHECK_INTERVAL_SECONDS", 60) * 1000,
     failureThreshold: num("FAILURE_THRESHOLD", 6),

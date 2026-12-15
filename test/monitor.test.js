@@ -302,3 +302,39 @@ test("waiting on a date that never opened writes no state", () => {
   const next = decideProvider(s, closed(), CFG, P);
   assert.equal(JSON.stringify(apply(s, next)), JSON.stringify(s), "no counters ticking while nothing was ever alerted");
 });
+
+test("notify: telegram sends to the configured chat, ntfy failure alone does not throw", async () => {
+  const calls = [];
+  const orig = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), init });
+    if (String(url).includes("ntfy.test")) return { ok: false, status: 500 };
+    return { ok: true, status: 200 };
+  };
+  try {
+    const { notify } = await import("../src/monitor.js");
+    const cfg = { ntfyUrl: "https://ntfy.test", ntfyTopic: "t", telegramBotToken: "123:ABC", telegramChatId: "42" };
+    await notify(cfg, { title: "OPEN", body: "book now", priority: "5", tags: "x", click: "https://example.com/b" });
+    const tg = calls.find((c) => c.url.startsWith("https://api.telegram.org/bot123:ABC/sendMessage"));
+    assert.ok(tg, "telegram called");
+    const sent = JSON.parse(tg.init.body);
+    assert.equal(sent.chat_id, "42");
+    assert.equal(sent.text, "OPEN\n\nbook now");
+    assert.equal(sent.disable_notification, false);
+    assert.equal(sent.reply_markup.inline_keyboard[0][0].url, "https://example.com/b");
+  } finally { globalThis.fetch = orig; }
+});
+
+test("notify: throws only when every channel fails; telegram-only works", async () => {
+  const orig = globalThis.fetch;
+  try {
+    const { notify } = await import("../src/monitor.js");
+    globalThis.fetch = async () => ({ ok: false, status: 403, json: async () => ({ description: "Forbidden: bot can't initiate conversation" }) });
+    await assert.rejects(
+      notify({ telegramBotToken: "1:A", telegramChatId: "9" }, { title: "t", body: "", priority: "1", tags: "" }),
+      /telegram HTTP 403: Forbidden/);
+    await assert.rejects(notify({}, { title: "t", priority: "3", tags: "" }), /No notification channel/);
+    globalThis.fetch = async () => ({ ok: true, status: 200 });
+    await notify({ telegramBotToken: "1:A", telegramChatId: "9" }, { title: "t", body: "", priority: "1", tags: "" }); // silent heartbeat, no ntfy
+  } finally { globalThis.fetch = orig; }
+});

@@ -198,8 +198,7 @@ export function decideGlobal(state, cfg, now, summaries) {
   return { baseState: base, alerts };
 }
 
-export async function notify(cfg, alert) {
-  if (!cfg.ntfyTopic) throw new Error("NTFY_TOPIC is not set");
+async function notifyNtfy(cfg, alert) {
   const headers = {
     Title: alert.title,
     Priority: alert.priority,
@@ -215,4 +214,55 @@ export async function notify(cfg, alert) {
     signal: AbortSignal.timeout(10000),
   });
   if (!res.ok) throw new Error(`ntfy HTTP ${res.status}`);
+}
+
+/**
+ * Telegram bot message to one chat. Plain text on purpose (no parse_mode), so a show or
+ * cinema name containing _ or * can never make Telegram reject the message. The booking
+ * link goes on an inline button. Low-priority alerts (the daily heartbeat) are delivered
+ * silently; everything else makes a normal notification sound.
+ */
+async function notifyTelegram(cfg, alert) {
+  const body = {
+    chat_id: cfg.telegramChatId,
+    text: alert.body ? `${alert.title}\n\n${alert.body}` : alert.title,
+    disable_notification: Number(alert.priority) <= 2,
+    link_preview_options: { is_disabled: true },
+  };
+  if (/^https?:\/\//.test(alert.click ?? "")) {
+    body.reply_markup = { inline_keyboard: [[{ text: "Open booking page", url: alert.click }]] };
+  }
+  const res = await fetch(`https://api.telegram.org/bot${cfg.telegramBotToken}/sendMessage`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!res.ok) {
+    // Telegram says why ("chat not found", "Unauthorized"...). Never echo the URL: it holds the token.
+    let why = "";
+    try { why = (await res.json()).description ?? ""; } catch { /* non-JSON error body */ }
+    throw new Error(`telegram HTTP ${res.status}${why ? `: ${why}` : ""}`);
+  }
+}
+
+/**
+ * Sends the alert on every configured channel. The channels are independent: the alert
+ * counts as delivered if ANY channel got it, so one channel being down never makes the
+ * other re-send a duplicate on the next tick. Only when every channel fails does this
+ * throw, which makes the caller retry the whole alert.
+ */
+export async function notify(cfg, alert) {
+  const channels = [];
+  if (cfg.ntfyTopic) channels.push(["ntfy", notifyNtfy]);
+  if (cfg.telegramBotToken && cfg.telegramChatId) channels.push(["telegram", notifyTelegram]);
+  if (!channels.length) throw new Error("No notification channel configured (NTFY_TOPIC or TELEGRAM_*)");
+
+  const results = await Promise.allSettled(channels.map(([, send]) => send(cfg, alert)));
+  const errors = [];
+  results.forEach((r, k) => {
+    if (r.status === "rejected") errors.push(`${channels[k][0]}: ${r.reason?.message ?? r.reason}`);
+  });
+  if (errors.length === channels.length) throw new Error(errors.join(" | "));
+  if (errors.length) console.error(new Date().toISOString(), `partial notify failure (other channel delivered): ${errors.join(" | ")}`);
 }

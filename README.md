@@ -186,6 +186,8 @@ with comments in [`.env.example`](.env.example).
 | `SHOW_AFTER` | *(any time)* | Only shows starting at or after this local time, as `HH:MM`, e.g. `19:00` |
 | `NTFY_URL` | `https://ntfy.sh` | Your own ntfy server, if you run one |
 | `NTFY_TOKEN` | | Only if your server wants auth |
+| `TELEGRAM_BOT_TOKEN` | | Bot token from @BotFather. Set together with `TELEGRAM_CHAT_ID`. |
+| `TELEGRAM_CHAT_ID` | | Numeric Telegram user id the alerts are sent to. With both set, `NTFY_TOPIC` becomes optional. |
 | `CHECK_INTERVAL_SECONDS` | `60` | Poll interval |
 | `FAILURE_THRESHOLD` | `6` | Failures in a row before the BROKEN alert |
 | `TZ_OFFSET_MINUTES` | `330` | Timezone for showtimes and dates, 330 is IST |
@@ -299,3 +301,11 @@ whenever they feel like it.
 ## License
 
 MIT, see [LICENSE](LICENSE).
+
+### Telegram alerts
+
+1. In Telegram, message **@BotFather**, send `/newbot`, and copy the token.
+2. Open your new bot and press **Start**. A bot cannot message you until you do; skipping this gives `telegram HTTP 403`.
+3. Put the token and your numeric user id in `.env` as `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`.
+
+Alerts go to that one chat only, with an *Open booking page* button. ntfy and Telegram are independent: an alert counts as delivered if either channel gets it, and is retried only if both fail. The daily heartbeat arrives silently.
